@@ -10,9 +10,7 @@ import {
   GOOGLE_CLIENT_ID, 
   SUPER_ADMIN_EMAIL, 
   DISTRICT_LOGO, 
-  isValidStaffEmail,
-  GAS_WEB_APP_URL,
-  APP_SECRET_TOKEN
+  isValidStaffEmail
 } from './config/constants';
 import { parseStudentRecord, findTeacherForUser } from './utils/dataParser';
 import { fetchIlluminateData } from './services/api';
@@ -22,7 +20,6 @@ import {
   Lock, 
   AlertOctagon,
   RefreshCw,
-  ExternalLink,
   Loader2,
   Database
 } from 'lucide-react';
@@ -49,13 +46,20 @@ export default function App() {
   // Authentication & Session State
   const [user, setUser] = useState(() => {
     try {
+      const cachedToken = sessionStorage.getItem('wvusd_staff_token');
       const cachedUser = sessionStorage.getItem('wvusd_staff_user');
-      if (cachedUser) {
+      if (cachedToken && cachedUser) {
+        const tokenPayload = decodeJwt(cachedToken);
+        if (tokenPayload?.exp && tokenPayload.exp * 1000 <= Date.now()) {
+          sessionStorage.clear();
+          return null;
+        }
         const parsed = JSON.parse(cachedUser);
         if (isValidStaffEmail(parsed?.email)) {
           return parsed;
         }
       }
+      sessionStorage.clear();
     } catch {
       sessionStorage.clear();
     }
@@ -70,7 +74,6 @@ export default function App() {
   const [meta, setMeta] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState(null);
-  const [fetchUrl, setFetchUrl] = useState('');
 
   // App Navigation & Drilldown State
   const [activeView, setActiveView] = useState('overview'); // 'overview' | 'teacher' | 'small-groups'
@@ -117,9 +120,13 @@ export default function App() {
         if (teacherMatch.school && teacherMatch.school !== 'ALL') {
           setSelectedSchool(teacherMatch.school);
         }
-        console.info(`[WVUSD Portal] Recognized Classroom Teacher (${teacherMatch.matchedBy}): ${teacherMatch.teacherName} at ${teacherMatch.school} (${teacherMatch.studentCount} students)`);
+        if (import.meta.env.DEV) {
+          console.info(`[WVUSD Portal] Recognized Classroom Teacher (${teacherMatch.matchedBy}): ${teacherMatch.teacherName} at ${teacherMatch.school} (${teacherMatch.studentCount} students)`);
+        }
       } else {
-        console.info('[WVUSD Portal] Staff role is Classroom Teacher, defaulting first page to Classroom Teacher View.');
+        if (import.meta.env.DEV) {
+          console.info('[WVUSD Portal] Staff role is Classroom Teacher, defaulting first page to Classroom Teacher View.');
+        }
       }
     } else if (currentUser.role === 'SITE ADMIN / SPECIALIST') {
       // Site Admin / Specialist: Default to School Executive Overview for their assigned site
@@ -137,35 +144,49 @@ export default function App() {
   }, []);
 
   // Fetch live data from Google Apps Script Web App
-  const fetchLiveData = useCallback(async (tokenOrEmail, overrideUser = null) => {
+  const fetchLiveData = useCallback(async (idToken, overrideUser = null) => {
     setIsLoading(true);
     setFetchError(null);
 
-    const queryParams = new URLSearchParams({
-      appToken: APP_SECRET_TOKEN || ''
-    });
-    if (tokenOrEmail && typeof tokenOrEmail === 'string' && tokenOrEmail.includes('@')) {
-      queryParams.set('email', tokenOrEmail.trim().toLowerCase());
-    } else if (tokenOrEmail && typeof tokenOrEmail === 'string' && tokenOrEmail.length > 40 && !tokenOrEmail.includes('@')) {
-      queryParams.set('id_token', tokenOrEmail.trim());
-    } else {
+    if (!idToken || typeof idToken !== 'string' || idToken.length <= 40 || idToken.includes('@')) {
+      sessionStorage.clear();
+      setUser(null);
+      setStudents([]);
       setFetchError('Access Denied: You must authenticate with an authorized @wvusd.org staff account.');
       setIsLoading(false);
       return;
     }
-    const computedUrl = `${GAS_WEB_APP_URL}?${queryParams.toString()}`;
-    setFetchUrl(computedUrl);
 
     try {
-      const data = await fetchIlluminateData(tokenOrEmail);
+      const data = await fetchIlluminateData(idToken);
 
       // Parse students using dynamic multi-year & multi-tab parser
       const parsedStudents = data.students.map(parseStudentRecord);
       setStudents(parsedStudents);
       setMeta(data.meta || {});
 
+      // Sync authoritative role from server-verified data.user
+      const baseUser = overrideUser || userRef.current;
+      let activeUser = baseUser;
+      if (data.user && baseUser) {
+        const serverRole =
+          data.user.role === 'SuperAdmin'
+            ? 'SUPER ADMIN'
+            : data.user.role === 'SiteAdmin'
+            ? 'SITE ADMIN / SPECIALIST'
+            : 'CLASSROOM TEACHER';
+        activeUser = {
+          ...baseUser,
+          role: serverRole,
+          isSuperAdmin: data.user.role === 'SuperAdmin',
+          school: data.user.school || baseUser.school
+        };
+        setUser(activeUser);
+        setCurrentRole(serverRole);
+        sessionStorage.setItem('wvusd_staff_user', JSON.stringify(activeUser));
+      }
+
       // Apply initial view and teacher matching based on the active user
-      const activeUser = overrideUser || userRef.current;
       applyInitialRoutingAndFilters(activeUser, parsedStudents, data.user);
 
       setIsLoading(false);
@@ -246,7 +267,12 @@ export default function App() {
     if (user && !hasInitialFetchedRef.current) {
       hasInitialFetchedRef.current = true;
       const cachedToken = sessionStorage.getItem('wvusd_staff_token');
-      fetchLiveData(cachedToken || user.email, user);
+      if (cachedToken) {
+        fetchLiveData(cachedToken, user);
+      } else {
+        sessionStorage.clear();
+        setUser(null);
+      }
     }
   }, [fetchLiveData, user]);
 
@@ -309,9 +335,14 @@ export default function App() {
   const handleSignOut = () => {
     sessionStorage.removeItem('wvusd_staff_token');
     sessionStorage.removeItem('wvusd_staff_user');
+    sessionStorage.clear();
     setUser(null);
     setStudents([]);
     setMeta(null);
+    setSelectedStudent(null);
+    setIsStudentModalOpen(false);
+    setSearchQuery('');
+    setActiveFilter('All');
     setAuthError(null);
     setFetchError(null);
     setBlockedEmail('');
@@ -539,9 +570,6 @@ export default function App() {
                     Retrieving multi-year records across 1st–5th ELA and Math tabs from Google Apps Script Web App...
                   </p>
                 </div>
-                <div className="text-[11px] font-mono text-slate-400 max-w-xl mx-auto truncate">
-                  Endpoint: {fetchUrl}
-                </div>
               </div>
             )}
 
@@ -570,31 +598,14 @@ export default function App() {
                   {fetchError}
                 </div>
 
-                <div className="text-xs text-slate-500">
-                  <span className="font-bold">Requested Endpoint: </span>
-                  <code className="text-[11px] font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded break-all">
-                    {fetchUrl}
-                  </code>
-                </div>
-
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
-                    onClick={() => fetchLiveData(sessionStorage.getItem('wvusd_staff_token') || user.email)}
+                    onClick={() => fetchLiveData(sessionStorage.getItem('wvusd_staff_token'))}
                     className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition"
                   >
                     <RefreshCw className="w-4 h-4" />
                     <span>Retry Live Fetch</span>
                   </button>
-
-                  <a
-                    href={fetchUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-4 py-2.5 rounded-xl transition"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open Raw API in New Tab</span>
-                  </a>
                 </div>
               </div>
             )}
@@ -650,7 +661,7 @@ export default function App() {
                   The Google Apps Script web app responded successfully, but returned an empty dataset.
                 </p>
                 <button
-                  onClick={() => fetchLiveData(sessionStorage.getItem('wvusd_staff_token') || user.email)}
+                  onClick={() => fetchLiveData(sessionStorage.getItem('wvusd_staff_token'))}
                   className="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold"
                 >
                   Reload Live Data

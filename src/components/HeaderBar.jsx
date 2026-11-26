@@ -118,7 +118,7 @@ export default function HeaderBar({
                 {getRoleBadge(currentRole || user?.role)}
               </div>
               <span className="text-[11px] text-slate-500 font-mono">
-                {user?.email || 'kwendland@wvusd.org'}
+                {user?.email || ''}
               </span>
             </div>
 

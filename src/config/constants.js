@@ -2,11 +2,7 @@
 
 export const GAS_WEB_APP_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_APPS_SCRIPT_URL) ||
-  "https://script.google.com/macros/s/AKfycbxS4yHgtYtXhtil07haJpdkIdf_wC__IgG6vrZAAALP-kPwSm11VM7u0OoQ8uN-wYux/exec";
-
-export const APP_SECRET_TOKEN =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_APP_SECRET_TOKEN) ||
-  "";
+  "https://script.google.com/macros/s/AKfycbzwDNJK9MsEkEQwSL1MWm3S8QqeyhIUGxrCffTERFeEZtNAiVazjW0jTegwtm6fWd8g/exec";
 
 // 2. Paste your Google Cloud OAuth Web Client ID here (for 1-Click Sign-In on GitHub Pages):
 export const GOOGLE_CLIENT_ID = "243489966839-kcopbaj692oat1p2hoq5lrcddq9n4k17.apps.googleusercontent.com";

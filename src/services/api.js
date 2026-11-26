@@ -1,41 +1,34 @@
 // src/services/api.js
-// Client API for WVUSD Illuminate Data Portal with token authentication & zero-trust verification
+// Client API for WVUSD Illuminate Data Portal with verified Google id_token authentication
 
-import { GAS_WEB_APP_URL, APP_SECRET_TOKEN, SUPER_ADMIN_EMAIL } from '../config/constants.js';
+import { GAS_WEB_APP_URL } from '../config/constants.js';
 
 /**
- * Fetch Illuminate assessment data for a verified WVUSD user with appToken
- * @param {string} userEmailOrToken
+ * Fetch Illuminate assessment data using a verified Google OAuth id_token via POST
+ * @param {string} idToken
  * @returns {Promise<{ user: object, meta: object, students: Array }>}
  */
-export async function fetchIlluminateData(userEmailOrToken) {
+export async function fetchIlluminateData(idToken) {
   if (!GAS_WEB_APP_URL || !GAS_WEB_APP_URL.startsWith('http')) {
     throw new Error('Google Apps Script Web App URL is not configured.');
   }
 
-  const queryParams = new URLSearchParams({
-    appToken: APP_SECRET_TOKEN || ''
-  });
-
-  if (typeof userEmailOrToken === 'string' && userEmailOrToken.includes('@')) {
-    queryParams.set('email', userEmailOrToken.trim().toLowerCase());
-  } else if (typeof userEmailOrToken === 'string' && userEmailOrToken.length > 40 && !userEmailOrToken.includes('@')) {
-    queryParams.set('id_token', userEmailOrToken.trim());
-  } else {
-    const error = new Error('Access Denied: Valid staff authentication credential is required.');
+  if (typeof idToken !== 'string' || idToken.trim().length <= 40 || idToken.includes('@')) {
+    const error = new Error('Access Denied: Valid Google Sign-In id_token is required.');
     error.status = 'Forbidden';
     error.isForbidden = true;
     throw error;
   }
 
-  const url = `${GAS_WEB_APP_URL}?${queryParams.toString()}`;
-
-  const response = await fetch(url, {
-    method: 'GET',
+  const response = await fetch(GAS_WEB_APP_URL, {
+    method: 'POST',
     redirect: 'follow',
     headers: {
-      'Accept': 'application/json'
-    }
+      'Content-Type': 'text/plain;charset=utf-8'
+    },
+    body: JSON.stringify({
+      id_token: idToken.trim()
+    })
   });
 
   if (!response.ok) {
